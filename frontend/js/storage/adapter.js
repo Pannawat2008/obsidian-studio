@@ -46,6 +46,7 @@ export class StorageManager {
     this.serverDetected = false;
     this.vaultKey = null;
     this.vaultSaltB64 = null;
+    this.rustLastSyncedAt = null;
   }
 
   get adapter() {
@@ -60,6 +61,40 @@ export class StorageManager {
 
   get vaultLocked() {
     return this.vaultEnabled && !this.vaultKey;
+  }
+
+  getSyncInfo() {
+    if (this.activeKind === "drive") {
+      return {
+        kind: "drive",
+        status: this.drive.isConnected() ? this.drive.syncStatus : "stale",
+        lastSyncedAt: this.drive.lastSyncedAt,
+      };
+    }
+    if (this.activeKind === "rust") {
+      return {
+        kind: "rust",
+        status: this.rustLastSyncedAt ? "synced" : "idle",
+        lastSyncedAt: this.rustLastSyncedAt,
+      };
+    }
+    return { kind: "local", status: "local", lastSyncedAt: null };
+  }
+
+  async syncNow({ silent = false } = {}) {
+    if (this.activeKind === "drive") {
+      return this.drive.syncNow({ silent });
+    }
+    if (this.activeKind === "rust") {
+      const health = await this.rust.probeHealth();
+      if (!health) {
+        if (silent) return { synced: false, stale: true, changed: false, remoteWins: 0 };
+        throw new Error("Rust server unreachable");
+      }
+      this.rustLastSyncedAt = Date.now();
+      return { synced: true, stale: false, changed: true, remoteWins: 0 };
+    }
+    return { synced: true, stale: false, changed: false, remoteWins: 0 };
   }
 
   persistPrefs() {

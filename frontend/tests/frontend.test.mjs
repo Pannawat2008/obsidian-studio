@@ -18,6 +18,7 @@ import {
   decryptBlobBytes,
   isEncryptedBlobBytes,
 } from "../js/crypto.js";
+import { mergeManifests, formatSyncAge } from "../js/storage/sync-merge.js";
 
 test("validation mirrors YouTube title and tag limits", () => {
   assert.equal(TITLE_MAX_CHARS, 100);
@@ -91,4 +92,71 @@ test("AES-256-GCM vault verifier, JSON envelope, and OBV1 binary blob round-trip
   const tampered = new Uint8Array(encBuf.slice(0));
   tampered[tampered.length - 1] ^= 0xff;
   await assert.rejects(() => decryptBlobBytes(unlocked.key, tampered.buffer));
+});
+
+test("mergeManifests preserves distinct edits, resolves conflicts by updated_at, and honors tombstones", () => {
+  const nowMs = Date.parse("2026-12-25T12:00:00Z");
+  const local = {
+    version: 1,
+    projects: [
+      { id: "vid-a", title: "Local Older A", updated_at: "2026-12-25T10:05:00Z" },
+      { id: "vid-b", title: "Local Edit B", updated_at: "2026-12-25T10:07:00Z" },
+      { id: "vid-del", title: "Should Be Deleted", updated_at: "2026-12-25T10:00:00Z" },
+      { id: "vid-revived", title: "Edited After Delete", updated_at: "2026-12-25T11:00:00Z" },
+    ],
+    assets: [
+      { id: "ast-1", project_id: "vid-b", name: "thumb-b.png", sha256: "aaa", created_at: "2026-12-25T10:07:00Z" },
+      { id: "ast-del", project_id: "vid-a", name: "old.md", sha256: "bbb", created_at: "2026-12-25T10:00:00Z" },
+    ],
+    blobFileIds: { aaa: "drive-file-a", bbb: "drive-file-b" },
+    deletedProjects: {},
+    deletedAssets: {},
+  };
+
+  const remote = {
+    version: 1,
+    projects: [
+      { id: "vid-a", title: "Remote Newer A", updated_at: "2026-12-25T10:08:00Z" },
+      { id: "vid-c", title: "Phone Only C", updated_at: "2026-12-25T10:09:00Z" },
+    ],
+    assets: [
+      { id: "ast-2", project_id: "vid-c", name: "phone.png", sha256: "ccc", created_at: "2026-12-25T10:09:00Z" },
+    ],
+    blobFileIds: { ccc: "drive-file-c" },
+    deletedProjects: {
+      "vid-del": "2026-12-25T10:30:00Z",
+      "vid-revived": "2026-12-25T10:30:00Z",
+    },
+    deletedAssets: {
+      "ast-del": "2026-12-25T10:20:00Z",
+    },
+  };
+
+  const res = mergeManifests(local, remote, nowMs);
+  const byId = new Map(res.manifest.projects.map((p) => [p.id, p]));
+  assert.equal(byId.get("vid-a").title, "Remote Newer A");
+  assert.equal(byId.get("vid-b").title, "Local Edit B");
+  assert.equal(byId.get("vid-c").title, "Phone Only C");
+  assert.equal(byId.has("vid-del"), false);
+  assert.equal(byId.get("vid-revived").title, "Edited After Delete");
+  assert.equal(res.remoteWins, 1);
+  assert.equal(res.changed, true);
+  assert.equal(res.needsUpload, true);
+
+  const astIds = res.manifest.assets.map((a) => a.id).sort();
+  assert.deepEqual(astIds, ["ast-1", "ast-2"]);
+  assert.deepEqual(res.manifest.blobFileIds, {
+    aaa: "drive-file-a",
+    bbb: "drive-file-b",
+    ccc: "drive-file-c",
+  });
+});
+
+test("formatSyncAge formats elapsed intervals cleanly", () => {
+  const now = 1_000_000_000;
+  assert.equal(formatSyncAge(null, now), "OFF");
+  assert.equal(formatSyncAge(now - 10_000, now), "NOW");
+  assert.equal(formatSyncAge(now - 2 * 60_000, now), "2m");
+  assert.equal(formatSyncAge(now - 3 * 3600_000, now), "3h");
+  assert.equal(formatSyncAge(now - 2 * 86400_000, now), "2d");
 });

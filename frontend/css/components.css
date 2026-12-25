@@ -31,13 +31,13 @@
 }
 
 .icon-btn.bordered {
-  border-color: var(--border-subtle);
-  background: var(--bg-surface);
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
 }
 
 .icon-btn.bordered:hover {
-  border-color: var(--border-strong);
-  background: var(--bg-elevated);
+  border-color: var(--border-active);
+  background: var(--bg-hover);
 }
 
 .icon-btn.active {
@@ -78,7 +78,7 @@
   align-items: center;
   justify-content: center;
   border: none;
-  border-left: 2px solid transparent;
+  border-left: 3px solid transparent;
   color: var(--ink-secondary);
   background: transparent;
 }
@@ -90,8 +90,8 @@
 
 .rail-btn.active {
   color: var(--ink-primary);
-  background: var(--bg-surface);
-  border-left-color: var(--signal);
+  background: var(--bg-elevated);
+  border-left-color: var(--signal-bright);
 }
 
 .rail-btn.signal-dot::after {
@@ -99,9 +99,9 @@
   position: absolute;
   top: 10px;
   right: 10px;
-  width: 5px;
-  height: 5px;
-  background: var(--signal);
+  width: 6px;
+  height: 6px;
+  background: var(--signal-bright);
 }
 
 @media (max-width: 719px) and (min-height: 521px) {
@@ -110,11 +110,11 @@
     flex: 1 1 0;
     height: 100%;
     border-left: none;
-    border-top: 2px solid transparent;
+    border-top: 3px solid transparent;
   }
 
   .rail-btn.active {
-    border-top-color: var(--signal);
+    border-top-color: var(--signal-bright);
   }
 
   .icon-btn {
@@ -136,7 +136,7 @@
   }
 }
 
-/* Crisp Numeric Badges / Counters */
+/* Crisp Numeric Badges / Counters (recessed telemetry distinct from raised buttons) */
 .q-badge {
   display: inline-flex;
   align-items: center;
@@ -161,6 +161,12 @@
   background: var(--bg-elevated);
 }
 
+.q-badge.sync-ok {
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--ink-primary);
+}
+
 .q-badge.signal {
   color: var(--signal-bright);
   border-color: var(--signal-border);
@@ -174,7 +180,7 @@
   min-width: 0;
   max-width: 100%;
   background: var(--bg-obsidian);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-strong);
   overflow: hidden;
 }
 
@@ -183,8 +189,8 @@
 }
 
 .q-card.active-edge {
-  border-color: var(--border-strong);
-  border-top: 2px solid var(--signal);
+  border-color: var(--border-active);
+  border-top: 2px solid var(--signal-bright);
 }
 
 .q-card-head {
@@ -196,7 +202,7 @@
   gap: var(--sp-2);
   padding: 4px var(--sp-2);
   background: var(--bg-surface);
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-strong);
   min-width: 0;
   overflow: hidden;
 }
@@ -222,7 +228,7 @@
 }
 
 .q-card-body {
-  padding: var(--sp-2);
+  padding: var(--sp-3);
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
@@ -247,7 +253,7 @@
   padding: 6px var(--sp-2);
   border: none;
   border-bottom: 1px solid var(--border-subtle);
-  border-left: 2px solid transparent;
+  border-left: 3px solid transparent;
   background: transparent;
   text-align: left;
   min-width: 0;
@@ -259,8 +265,8 @@
 }
 
 .proj-row.active {
-  background: var(--bg-surface);
-  border-left-color: var(--signal);
+  background: var(--bg-elevated);
+  border-left-color: var(--signal-bright);
 }
 
 .proj-row-meta {
@@ -301,7 +307,7 @@
   gap: var(--sp-2);
   padding: var(--sp-2);
   background: var(--bg-obsidian);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-strong);
   min-width: 0;
   overflow: hidden;
 }
@@ -309,7 +315,7 @@
 .q-seg-group {
   display: inline-flex;
   align-items: center;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-strong);
   background: var(--bg-void);
   min-width: 0;
   max-width: 100%;
@@ -345,9 +351,9 @@
 }
 
 .q-seg-btn.active {
-  color: var(--ink-primary);
+  color: #fff;
   background: var(--signal-dim);
-  border-bottom: 2px solid var(--signal);
+  border-bottom: 2px solid var(--signal-bright);
 }
 
 /* Pipeline Stage Bar (5 sharp equal tiles) */
@@ -355,7 +361,7 @@
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 0;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-strong);
   background: var(--bg-obsidian);
   width: 100%;
   min-width: 0;
@@ -394,19 +400,19 @@
 
 .stage-btn.active {
   color: var(--ink-primary);
-  background: var(--bg-surface);
-  border-bottom-color: var(--signal);
+  background: var(--bg-elevated);
+  border-bottom: 2px solid var(--signal-bright);
 }
 
-/* Inputs & Textareas */
+/* Inputs & Textareas (deep recessed wells against lifted card surfaces) */
 .q-input,
 .q-select,
 .q-textarea {
   width: 100%;
   min-width: 0;
   max-width: 100%;
-  background: var(--bg-void);
-  border: 1px solid var(--border-subtle);
+  background: #07070c;
+  border: 1px solid var(--border-strong);
   color: var(--ink-primary);
   padding: 7px 9px;
   font-weight: 600;
@@ -415,7 +421,8 @@
 .q-input:focus,
 .q-select:focus,
 .q-textarea:focus {
-  border-color: var(--signal);
+  border-color: var(--signal-bright);
+  background: var(--bg-void);
 }
 
 .q-textarea {
@@ -446,7 +453,7 @@
   height: 36px;
   padding: 0 13px;
   border: 1px solid var(--border-strong);
-  background: var(--bg-surface);
+  background: var(--bg-elevated);
   color: var(--ink-primary);
   font-family: var(--font-mono);
   font-size: 13px;
@@ -456,7 +463,7 @@
 }
 
 .q-btn:hover {
-  background: var(--bg-elevated);
+  background: var(--bg-hover);
   border-color: var(--border-active);
 }
 
@@ -484,17 +491,17 @@
 .q-list-col {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
 }
 
 .q-item-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   padding: 6px 8px;
   border: 1px solid var(--border-subtle);
-  background: var(--bg-void);
+  background: var(--bg-surface);
   min-width: 0;
   overflow: hidden;
 }
@@ -510,13 +517,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--border-strong);
-  background: var(--bg-obsidian);
+  border: 1px solid var(--border-active);
+  background: var(--bg-void);
   color: transparent;
 }
 
 .q-check-btn.checked {
-  border-color: var(--signal);
+  border-color: var(--signal-bright);
   background: var(--signal);
   color: #fff;
 }
@@ -535,12 +542,12 @@
   width: 100%;
   height: 10px;
   background: var(--bg-void);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-strong);
   overflow: hidden;
 }
 
 .q-bar-track.thin {
-  height: 5px;
+  height: 6px;
 }
 
 .q-bar-seg {
@@ -569,7 +576,7 @@
   flex-wrap: wrap;
   gap: var(--sp-2);
   padding: var(--sp-3);
-  border: 1px dashed var(--border-strong);
+  border: 1px dashed var(--border-active);
   background: var(--bg-obsidian);
   min-width: 0;
 }
@@ -664,17 +671,17 @@
 /* Storage Adapter Cards */
 .adapter-card {
   cursor: pointer;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-strong);
   background: var(--bg-obsidian);
   transition: border-color 0.1s ease;
 }
 
 .adapter-card:hover {
-  border-color: var(--border-strong);
+  border-color: var(--border-active);
 }
 
 .adapter-card.selected {
-  border-color: var(--signal);
+  border: 2px solid var(--signal-bright);
   background: var(--bg-surface);
 }
 
@@ -944,7 +951,47 @@
 .q-seg-fill-link { fill: #323244; }
 .q-seg-fill-crit { fill: #e11d48; }
 
+/* Sync Status Badge in Top Bar */
+.sync-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--ink-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sync-badge:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-active);
+}
+
+.sync-badge.stale {
+  border-color: var(--signal-bright);
+  background: var(--signal-dim);
+  color: var(--signal-bright);
+}
+
+.sync-badge.syncing {
+  border-color: var(--border-active);
+  color: var(--ink-secondary);
+}
+
 /* Compact button/segment sizing for ultra-narrow phones (<= 400px) */
+@media (max-width: 440px) {
+  .hide-xs {
+    display: none !important;
+  }
+}
+
 @media (max-width: 400px) {
   .q-seg-btn {
     padding: 0 7px;

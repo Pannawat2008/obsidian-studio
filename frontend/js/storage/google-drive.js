@@ -6,6 +6,7 @@ import { base64ToBytes, bytesToBase64, sha256Hex } from "../crypto.js";
 import { sanitizeFilename, validateExternalUrl } from "../validation.js";
 import { uid } from "../dom.js";
 import { computeStatsLocal } from "./local-vault.js";
+import { mergeManifests, normalizeManifest } from "./sync-merge.js";
 
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 const FOLDER_NAME = "ObsidianStudio";
@@ -42,7 +43,11 @@ export class GoogleDriveAdapter {
     this.accessToken = "";
     this.folderId = "";
     this.manifestFileId = "";
-    this.manifest = { version: 1, projects: [], assets: [], blobFileIds: {} };
+    this.remoteModifiedTime = "";
+    this.lastSyncedAt = null;
+    this.syncStatus = "idle"; // idle | syncing | synced | stale
+    this._opQueue = Promise.resolve();
+    this.manifest = normalizeManifest({});
     this.quotaBytes = DEFAULT_QUOTA_BYTES;
   }
 
@@ -52,6 +57,12 @@ export class GoogleDriveAdapter {
 
   isConnected() {
     return Boolean(this.accessToken && this.folderId);
+  }
+
+  enqueue(fn) {
+    const run = this._opQueue.then(fn, fn);
+    this._opQueue = run.catch(() => {});
+    return run;
   }
 
   async connect() {
@@ -74,6 +85,7 @@ export class GoogleDriveAdapter {
       client.requestAccessToken({ prompt: "consent" });
     });
     this.accessToken = token;
+    this.syncStatus = "syncing";
     await this.ensureFolderAndManifest();
     return true;
   }
@@ -89,22 +101,82 @@ export class GoogleDriveAdapter {
     this.accessToken = "";
     this.folderId = "";
     this.manifestFileId = "";
+    this.remoteModifiedTime = "";
+    this.lastSyncedAt = null;
+    this.syncStatus = "idle";
   }
 
-  async syncNow() {
-    if (!this.accessToken) {
-      return this.connect();
-    }
-    try {
-      await this.ensureFolderAndManifest();
-      return true;
-    } catch (err) {
-      if (String(err?.message || "").includes("401")) {
-        this.accessToken = "";
-        return this.connect();
+  async fetchRemoteMeta() {
+    const res = await this.gfetch(
+      `https://www.googleapis.com/drive/v3/files/${this.manifestFileId}?fields=id,modifiedTime`
+    );
+    return res.json();
+  }
+
+  async fetchRemoteManifest() {
+    const dl = await this.gfetch(
+      `https://www.googleapis.com/drive/v3/files/${this.manifestFileId}?alt=media`
+    );
+    return normalizeManifest(await dl.json());
+  }
+
+  async syncNow({ silent = false, force = false } = {}) {
+    if (!this.accessToken || !this.manifestFileId) {
+      if (silent) {
+        this.syncStatus = "stale";
+        return { synced: false, stale: true, changed: false, remoteWins: 0 };
       }
-      throw err;
+      await this.connect();
+      return { synced: true, stale: false, changed: true, remoteWins: 0 };
     }
+
+    return this.enqueue(async () => {
+      const prevStatus = this.syncStatus;
+      this.syncStatus = "syncing";
+      try {
+        const meta = await this.fetchRemoteMeta();
+        if (
+          !force &&
+          this.remoteModifiedTime &&
+          meta.modifiedTime === this.remoteModifiedTime
+        ) {
+          this.lastSyncedAt = Date.now();
+          this.syncStatus = "synced";
+          return { synced: true, stale: false, changed: false, remoteWins: 0 };
+        }
+
+        const remote = await this.fetchRemoteManifest();
+        const merged = mergeManifests(this.manifest, remote);
+        this.manifest = merged.manifest;
+        this.remoteModifiedTime = meta.modifiedTime || this.remoteModifiedTime;
+
+        if (merged.needsUpload) {
+          await this.uploadManifestPayload(this.manifest);
+        }
+
+        this.lastSyncedAt = Date.now();
+        this.syncStatus = "synced";
+        return {
+          synced: true,
+          stale: false,
+          changed: merged.changed,
+          remoteWins: merged.remoteWins,
+        };
+      } catch (err) {
+        if (String(err?.message || "").includes("401")) {
+          if (silent) {
+            this.syncStatus = "stale";
+            return { synced: false, stale: true, changed: false, remoteWins: 0 };
+          }
+          this.accessToken = "";
+          this.syncStatus = "stale";
+          await this.connect();
+          return { synced: true, stale: false, changed: true, remoteWins: 0 };
+        }
+        this.syncStatus = prevStatus === "synced" ? "synced" : "stale";
+        throw err;
+      }
+    });
   }
 
   async gfetch(url, opts = {}) {
@@ -150,21 +222,20 @@ export class GoogleDriveAdapter {
       `name = '${MANIFEST_NAME}' and '${this.folderId}' in parents and trashed = false`
     );
     const mRes = await this.gfetch(
-      `https://www.googleapis.com/drive/v3/files?q=${mq}&fields=files(id,name)&pageSize=5`
+      `https://www.googleapis.com/drive/v3/files?q=${mq}&fields=files(id,name,modifiedTime)&pageSize=5`
     );
     const mJson = await mRes.json();
     if (mJson.files && mJson.files.length > 0) {
       this.manifestFileId = mJson.files[0].id;
-      const dl = await this.gfetch(
-        `https://www.googleapis.com/drive/v3/files/${this.manifestFileId}?alt=media`
-      );
-      this.manifest = await dl.json();
-      this.manifest.projects ||= [];
-      this.manifest.assets ||= [];
-      this.manifest.blobFileIds ||= {};
+      this.remoteModifiedTime = mJson.files[0].modifiedTime || "";
+      this.manifest = await this.fetchRemoteManifest();
+      this.lastSyncedAt = Date.now();
+      this.syncStatus = "synced";
     } else {
-      this.manifest = { version: 1, projects: [], assets: [], blobFileIds: {} };
-      await this.saveManifest();
+      this.manifest = normalizeManifest({});
+      await this.uploadManifestPayload(this.manifest);
+      this.lastSyncedAt = Date.now();
+      this.syncStatus = "synced";
     }
 
     // Fetch real Drive storage quota if available
@@ -181,17 +252,21 @@ export class GoogleDriveAdapter {
     }
   }
 
-  async saveManifest() {
-    const content = JSON.stringify(this.manifest);
+  async uploadManifestPayload(manifestObj) {
+    const content = JSON.stringify(manifestObj);
     if (this.manifestFileId) {
-      await this.gfetch(
-        `https://www.googleapis.com/upload/drive/v3/files/${this.manifestFileId}?uploadType=media`,
+      const res = await this.gfetch(
+        `https://www.googleapis.com/upload/drive/v3/files/${this.manifestFileId}?uploadType=media&fields=id,modifiedTime`,
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: content,
         }
       );
+      const updated = await res.json().catch(() => null);
+      if (updated?.modifiedTime) {
+        this.remoteModifiedTime = updated.modifiedTime;
+      }
       return;
     }
     const metadata = {
@@ -212,7 +287,7 @@ export class GoogleDriveAdapter {
       `--${boundary}--`,
     ].join("\r\n");
     const res = await this.gfetch(
-      "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id",
+      "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,modifiedTime",
       {
         method: "POST",
         headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
@@ -221,6 +296,34 @@ export class GoogleDriveAdapter {
     );
     const created = await res.json();
     this.manifestFileId = created.id;
+    this.remoteModifiedTime = created.modifiedTime || "";
+  }
+
+  async saveManifest() {
+    return this.enqueue(async () => {
+      if (this.manifestFileId) {
+        try {
+          const meta = await this.fetchRemoteMeta();
+          if (
+            meta?.modifiedTime &&
+            this.remoteModifiedTime &&
+            meta.modifiedTime !== this.remoteModifiedTime
+          ) {
+            const remote = await this.fetchRemoteManifest();
+            const merged = mergeManifests(this.manifest, remote);
+            this.manifest = merged.manifest;
+          }
+        } catch (err) {
+          if (String(err?.message || "").includes("401")) {
+            this.syncStatus = "stale";
+          }
+          throw err;
+        }
+      }
+      await this.uploadManifestPayload(this.manifest);
+      this.lastSyncedAt = Date.now();
+      this.syncStatus = "synced";
+    });
   }
 
   async uploadBinaryToDrive(sha256, arrayBuffer, mimeType) {
@@ -269,6 +372,15 @@ export class GoogleDriveAdapter {
   }
 
   async deleteProject(projectId) {
+    const now = new Date().toISOString();
+    this.manifest.deletedProjects ||= {};
+    this.manifest.deletedAssets ||= {};
+    this.manifest.deletedProjects[projectId] = now;
+    for (const a of this.manifest.assets) {
+      if (a.project_id === projectId) {
+        this.manifest.deletedAssets[a.id] = now;
+      }
+    }
     this.manifest.projects = this.manifest.projects.filter((p) => p.id !== projectId);
     this.manifest.assets = this.manifest.assets.filter((a) => a.project_id !== projectId);
     await this.saveManifest();
@@ -334,6 +446,8 @@ export class GoogleDriveAdapter {
   }
 
   async deleteAsset(assetId) {
+    this.manifest.deletedAssets ||= {};
+    this.manifest.deletedAssets[assetId] = new Date().toISOString();
     this.manifest.assets = this.manifest.assets.filter((a) => a.id !== assetId);
     await this.saveManifest();
   }

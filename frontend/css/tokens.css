@@ -9,28 +9,28 @@
 }
 
 :root {
-  /* Deep Obsidian Surfaces */
-  --bg-void: #050507;
-  --bg-obsidian: #0a0a0e;
-  --bg-surface: #111117;
-  --bg-elevated: #171720;
-  --bg-hover: #1e1e2a;
+  /* Deep Obsidian Surfaces — clear stepped luminance tiers */
+  --bg-void: #050508;
+  --bg-obsidian: #111119;
+  --bg-surface: #1a1a27;
+  --bg-elevated: #242436;
+  --bg-hover: #303048;
 
-  /* Crisp 1px Structural Borders */
-  --border-subtle: #282838;
-  --border-strong: #3c3c52;
-  --border-active: #5a5a78;
+  /* Crisp High-Contrast Structural Borders */
+  --border-subtle: #3b3b54;
+  --border-strong: #5d5d82;
+  --border-active: #9090be;
 
   /* Stark High-Contrast Monochrome Ink */
   --ink-primary: #ffffff;
-  --ink-secondary: #d8d8e8;
-  --ink-muted: #a6a6c0;
+  --ink-secondary: #dcdcec;
+  --ink-muted: #b0b0cc;
 
   /* Razor Crimson Signal (strictly active/publish/alert) */
   --signal: #e11d48;
-  --signal-bright: #fb2c56;
-  --signal-dim: rgba(225, 29, 72, 0.16);
-  --signal-border: #9f1239;
+  --signal-bright: #ff2e5b;
+  --signal-dim: rgba(225, 29, 72, 0.24);
+  --signal-border: #e11d48;
 
   /* Muted monochrome utility states */
   --ok-ink: #e4e4ec;

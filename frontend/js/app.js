@@ -4,6 +4,7 @@
 import { createIcon } from "./icons.js";
 import { clearNode, el, iconBtn, showToast, uid } from "./dom.js";
 import { StorageManager } from "./storage/adapter.js";
+import { formatSyncAge } from "./storage/sync-merge.js";
 import {
   SAMPLE_PROJECT_ID,
   buildSampleProject,
@@ -35,6 +36,8 @@ const state = {
   authGate: null, // null | { configured: bool }
   thumbUrls: new Map(),
   modalCleanup: null,
+  syncing: false,
+  lastAutoSyncAt: 0,
   fileUi: { filter: "all", query: "", showLinkForm: false },
   storageUi: { panel: null },
 };
@@ -339,6 +342,76 @@ async function reloadStorageAndRender() {
   render();
 }
 
+function syncBadgeInfo() {
+  const info = storage.getSyncInfo();
+  if (state.syncing || info.status === "syncing") {
+    return { label: "SYNCING", cls: "sync-badge syncing hide-xs", tip: "Syncing..." };
+  }
+  if (info.status === "stale") {
+    return { label: "RE-AUTH", cls: "sync-badge stale hide-xs", tip: "Session expired — click to reconnect" };
+  }
+  const age = formatSyncAge(info.lastSyncedAt);
+  if (age === "OFF") {
+    return { label: "SYNC", cls: "sync-badge hide-xs", tip: "Sync now" };
+  }
+  return {
+    label: `SYNCED ${age}`,
+    cls: "sync-badge hide-xs",
+    tip: `Last synced ${age === "NOW" ? "just now" : age + " ago"} — click to sync`,
+  };
+}
+
+function updateSyncBadgeDom() {
+  const badge = document.getElementById("top-sync-badge");
+  if (!badge) return;
+  const { label, cls, tip } = syncBadgeInfo();
+  badge.textContent = label;
+  badge.className = cls;
+  badge.title = tip;
+}
+
+async function runSync({ silent = false } = {}) {
+  if (state.syncing || state.authGate) return;
+  if (storage.activeKind !== "drive" && storage.activeKind !== "rust") return;
+  if (silent && storage.activeKind === "drive" && !storage.drive.isConnected()) return;
+
+  state.syncing = true;
+  state.lastAutoSyncAt = Date.now();
+  updateSyncBadgeDom();
+
+  try {
+    if (state.saveTimer) {
+      clearTimeout(state.saveTimer);
+      state.saveTimer = null;
+      await saveProjectNow();
+    }
+    const res = await storage.syncNow({ silent });
+    if (res?.stale) {
+      if (!silent) showToast("alert", "Reconnect in Storage → DRIVE", "signal");
+      return;
+    }
+    if (!silent || res?.changed) {
+      await reloadAllAndRender();
+    }
+    if (!silent) {
+      showToast(
+        "refresh",
+        res?.remoteWins > 0 ? "Synced · merged newer updates" : "Synced"
+      );
+    } else if (res?.changed) {
+      showToast(
+        "refresh",
+        res?.remoteWins > 0 ? "Pulled & merged updates" : "Pulled latest changes"
+      );
+    }
+  } catch (err) {
+    if (!silent) showToast("alert", err.message, "signal");
+  } finally {
+    state.syncing = false;
+    updateSyncBadgeDom();
+  }
+}
+
 async function reloadAllAndRender() {
   try {
     state.projects = await storage.listProjects();
@@ -348,6 +421,9 @@ async function reloadAllAndRender() {
     const p = activeProject();
     state.assets = p ? await storage.listAssets(p.id).catch(() => []) : [];
     state.storageStats = await storage.getStorageStats(state.projects).catch(() => null);
+    if (storage.activeKind === "rust") {
+      storage.rustLastSyncedAt = Date.now();
+    }
   } catch (err) {
     if (err.status === 401 && storage.activeKind === "rust") {
       state.authGate = { configured: true };
@@ -612,20 +688,27 @@ function render() {
     ]),
     el("div", { class: "top-bar-right" }, [
       storage.activeKind === "drive" || storage.activeKind === "rust"
+        ? (() => {
+            const b = syncBadgeInfo();
+            return el(
+              "button",
+              {
+                id: "top-sync-badge",
+                type: "button",
+                class: b.cls,
+                title: b.tip,
+                "aria-label": b.tip,
+                onClick: () => runSync({ silent: false }),
+              },
+              b.label
+            );
+          })()
+        : null,
+      storage.activeKind === "drive" || storage.activeKind === "rust"
         ? iconBtn(
             "refresh",
             "Sync now",
-            async () => {
-              try {
-                if (storage.activeKind === "drive") {
-                  await storage.drive.syncNow();
-                }
-                await reloadAllAndRender();
-                showToast("refresh", "Synced");
-              } catch (err) {
-                showToast("alert", err.message, "signal");
-              }
-            },
+            () => runSync({ silent: false }),
             { size: 15 }
           )
         : null,
@@ -809,8 +892,34 @@ function setupKeyboardShortcuts() {
   });
 }
 
+function setupAutoSync() {
+  const triggerSilentSync = () => {
+    if (document.visibilityState !== "visible") return;
+    if (Date.now() - state.lastAutoSyncAt < 15_000) return;
+    const tag = (document.activeElement?.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select") {
+      document.activeElement.addEventListener(
+        "blur",
+        () => {
+          if (Date.now() - state.lastAutoSyncAt >= 15_000) {
+            runSync({ silent: true });
+          }
+        },
+        { once: true }
+      );
+      return;
+    }
+    runSync({ silent: true });
+  };
+
+  document.addEventListener("visibilitychange", triggerSilentSync);
+  window.addEventListener("focus", triggerSilentSync);
+  setInterval(updateSyncBadgeDom, 30_000);
+}
+
 async function boot() {
   setupKeyboardShortcuts();
+  setupAutoSync();
   const info = await storage.init();
   state.storageUi.panel = info.mode;
 
