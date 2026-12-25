@@ -38,6 +38,7 @@ const state = {
   modalCleanup: null,
   syncing: false,
   lastAutoSyncAt: 0,
+  installPrompt: null,
   fileUi: { filter: "all", query: "", showLinkForm: false },
   storageUi: { panel: null },
 };
@@ -347,6 +348,24 @@ function syncBadgeInfo() {
   if (state.syncing || info.status === "syncing") {
     return { label: "SYNCING", cls: "sync-badge syncing hide-xs", tip: "Syncing..." };
   }
+  if (!info.online || info.status === "offline") {
+    const queued = info.dirty || info.pendingCount > 0;
+    return {
+      label: queued ? "OFFLINE · Q" : "OFFLINE",
+      cls: `sync-badge ${queued ? "queued" : "offline"} hide-xs`,
+      tip: queued
+        ? `Offline — ${info.pendingCount || 1} queued change(s) in local mirror`
+        : "Offline — using local mirror",
+    };
+  }
+  if (info.status === "queued") {
+    const countLabel = info.pendingCount > 0 ? ` ${info.pendingCount}` : "";
+    return {
+      label: `QUEUED${countLabel}`,
+      cls: "sync-badge queued hide-xs",
+      tip: "Local edits queued — click to sync to cloud",
+    };
+  }
   if (info.status === "stale") {
     return { label: "RE-AUTH", cls: "sync-badge stale hide-xs", tip: "Session expired — click to reconnect" };
   }
@@ -368,6 +387,24 @@ function updateSyncBadgeDom() {
   badge.textContent = label;
   badge.className = cls;
   badge.title = tip;
+  badge.setAttribute("aria-label", tip);
+}
+
+async function triggerInstall() {
+  const promptEvent = state.installPrompt;
+  if (!promptEvent) return;
+  try {
+    await promptEvent.prompt();
+    const choice = await promptEvent.userChoice;
+    if (choice?.outcome === "accepted") {
+      showToast("download", "App installing");
+    }
+  } catch {
+    // ignore cancelled or rejected install prompt
+  } finally {
+    state.installPrompt = null;
+    render();
+  }
 }
 
 async function runSync({ silent = false } = {}) {
@@ -386,6 +423,10 @@ async function runSync({ silent = false } = {}) {
       await saveProjectNow();
     }
     const res = await storage.syncNow({ silent });
+    if (res?.offline) {
+      if (!silent) showToast("device", "Offline — queued locally");
+      return;
+    }
     if (res?.stale) {
       if (!silent) showToast("alert", "Reconnect in Storage → DRIVE", "signal");
       return;
@@ -712,6 +753,12 @@ function render() {
             { size: 15 }
           )
         : null,
+      state.installPrompt
+        ? iconBtn("download", "Install app", triggerInstall, {
+            size: 15,
+            className: "signal",
+          })
+        : null,
       iconBtn(
         adapterIcon,
         `Storage: ${storage.adapter.label}`,
@@ -749,6 +796,8 @@ function render() {
     fileUi: state.fileUi,
     storageUi: state.storageUi,
     thumbUrls: state.thumbUrls,
+    canInstall: Boolean(state.installPrompt),
+    triggerInstall,
     render,
     saveProject: saveProjectNow,
     scheduleSave,
@@ -917,9 +966,51 @@ function setupAutoSync() {
   setInterval(updateSyncBadgeDom, 30_000);
 }
 
+function setupPwaAndNetwork() {
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(() => {});
+  }
+
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    state.installPrompt = e;
+    render();
+  });
+
+  window.addEventListener("appinstalled", () => {
+    state.installPrompt = null;
+    showToast("check", "App installed");
+    render();
+  });
+
+  window.addEventListener("offline", () => {
+    updateSyncBadgeDom();
+    if (storage.activeKind === "drive") {
+      showToast("device", "Offline — using local mirror");
+    } else {
+      showToast("device", "Offline — cached shell active");
+    }
+    if (state.pillar === "storage") render();
+  });
+
+  window.addEventListener("online", async () => {
+    updateSyncBadgeDom();
+    if (storage.activeKind === "drive" && !storage.drive.isConnected()) {
+      const restored = await storage.drive.restoreSession().catch(() => false);
+      updateSyncBadgeDom();
+      if (restored) {
+        await reloadAllAndRender();
+      }
+    }
+    await runSync({ silent: true });
+    if (state.pillar === "storage") render();
+  });
+}
+
 async function boot() {
   setupKeyboardShortcuts();
   setupAutoSync();
+  setupPwaAndNetwork();
   const info = await storage.init();
   state.storageUi.panel = info.mode;
 

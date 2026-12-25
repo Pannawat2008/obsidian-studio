@@ -239,15 +239,17 @@ export function renderStorageView(container, ctx) {
     ),
   ]);
 
-  // 4. Security (AES-256-GCM Vault Lock) & .obvault Export/Import Cards
+  // 4. Security (AES-256-GCM Vault Lock), .obvault Export/Import & PWA Install Cards
   const vaultCard = buildVaultSecurityCard(ctx);
   const archiveCard = buildArchiveCard(ctx);
+  const pwaCard = buildPwaInstallCard(ctx);
 
   container.appendChild(capCard);
   container.appendChild(adapterGrid);
   if (adapterPanel) container.appendChild(adapterPanel);
   container.appendChild(el("div", { class: "q-grid-2" }, [catCard, projCard]));
   container.appendChild(el("div", { class: "q-grid-2" }, [vaultCard, archiveCard]));
+  container.appendChild(pwaCard);
 }
 
 function buildLocalConfigPanel(ctx) {
@@ -393,6 +395,15 @@ function buildRustConfigPanel(ctx) {
 
 function buildDriveConfigPanel(ctx) {
   const sm = ctx.storage;
+  const mirrorStats = sm.drive.getMirrorStats();
+  const mirrorText = !mirrorStats.cached
+    ? "OFFLINE MIRROR EMPTY"
+    : mirrorStats.pendingBlobs > 0
+    ? `MIRROR CACHED · ${mirrorStats.pendingBlobs} QUEUED`
+    : mirrorStats.dirty
+    ? "MIRROR CACHED · QUEUED"
+    : "MIRROR CACHED · CLEAN";
+
   const cidInput = el("input", {
     type: "text",
     class: "q-input mono",
@@ -404,9 +415,13 @@ function buildDriveConfigPanel(ctx) {
   const connect = async () => {
     try {
       if (sm.drive.isConnected()) {
-        await sm.drive.syncNow();
+        const res = await sm.drive.syncNow();
         sm.setMode("drive");
-        showToast("cloud", "Synced with Google Drive");
+        if (res?.offline) {
+          showToast("device", "Offline — queued locally");
+        } else {
+          showToast("cloud", "Synced with Google Drive");
+        }
         await ctx.reloadAllAndRender();
         return;
       }
@@ -426,32 +441,60 @@ function buildDriveConfigPanel(ctx) {
         createIcon("cloud", 14),
         el("span", { class: "q-card-title" }, "GOOGLE DRIVE · drive.file"),
       ]),
-      el("span", { class: "q-badge" }, sm.drive.isConnected() ? "SYNCED" : "LOCAL ID"),
+      el(
+        "span",
+        { class: `q-badge${mirrorStats.dirty || mirrorStats.pendingBlobs > 0 ? " signal" : ""}` },
+        mirrorStats.dirty || mirrorStats.pendingBlobs > 0
+          ? "QUEUED"
+          : sm.drive.isConnected()
+          ? "SYNCED"
+          : mirrorStats.cached
+          ? "CACHED"
+          : "LOCAL ID"
+      ),
     ]),
     el("div", { class: "q-card-body" }, [
       cidInput,
       el("div", { class: "mono text-10 ink-muted" }, [
         `Authorized JS Origin: ${window.location.origin} · Folder: ObsidianStudio`,
       ]),
-      el("div", { class: "q-row-flex justify-end" }, [
-        sm.drive.isConnected()
-          ? el(
-              "button",
-              {
-                type: "button",
-                class: "q-btn danger",
-                onClick: async () => {
-                  await sm.drive.disconnect();
-                  sm.setMode("local");
-                  await ctx.reloadAllAndRender();
+      el("div", { class: "q-row-flex justify-between flex-wrap" }, [
+        el("span", { class: `mono text-10${mirrorStats.dirty || mirrorStats.pendingBlobs > 0 ? " ink-signal" : " ink-sec"}` }, mirrorText),
+        el("div", { class: "q-row-flex w-auto flex-wrap" }, [
+          mirrorStats.cached
+            ? el(
+                "button",
+                {
+                  type: "button",
+                  class: "q-btn",
+                  onClick: async () => {
+                    await sm.drive.clearCache();
+                    showToast("clean", "Offline cache cleared");
+                    await ctx.reloadAllAndRender();
+                  },
                 },
-              },
-              [createIcon("close", 14), "DISCONNECT"]
-            )
-          : null,
-        el("button", { type: "button", class: "q-btn primary", onClick: connect }, [
-          createIcon("cloud", 14),
-          sm.drive.isConnected() ? "SYNC" : "CONNECT",
+                [createIcon("clean", 14), "CLEAR CACHE"]
+              )
+            : null,
+          sm.drive.isConnected()
+            ? el(
+                "button",
+                {
+                  type: "button",
+                  class: "q-btn danger",
+                  onClick: async () => {
+                    await sm.drive.disconnect({ clearCache: true });
+                    sm.setMode("local");
+                    await ctx.reloadAllAndRender();
+                  },
+                },
+                [createIcon("close", 14), "DISCONNECT"]
+              )
+            : null,
+          el("button", { type: "button", class: "q-btn primary", onClick: connect }, [
+            createIcon("cloud", 14),
+            sm.drive.isConnected() ? "SYNC" : "CONNECT",
+          ]),
         ]),
       ]),
     ]),
@@ -625,6 +668,55 @@ function buildArchiveCard(ctx) {
           },
           [createIcon("download", 14), "EXPORT"]
         ),
+      ]),
+    ]),
+  ]);
+}
+
+function buildPwaInstallCard(ctx) {
+  const isStandalone = Boolean(
+    window.matchMedia?.("(display-mode: standalone)")?.matches ||
+      window.navigator?.standalone === true
+  );
+  const badgeText = isStandalone ? "INSTALLED" : ctx.canInstall ? "READY" : "WEB";
+  const badgeCls = `q-badge${isStandalone || ctx.canInstall ? " signal" : ""}`;
+  const online = typeof navigator === "undefined" ? true : navigator.onLine !== false;
+  const swSupported = typeof navigator !== "undefined" && "serviceWorker" in navigator;
+  const subHint = isStandalone
+    ? "Running as installed app · Offline shell active"
+    : ctx.canInstall
+    ? "Install for instant offline launch & full-screen workspace"
+    : "iOS Safari: Share → Add to Home Screen · Offline cache active";
+
+  return el("section", { class: "q-card" }, [
+    el("div", { class: "q-card-head" }, [
+      el("div", { class: "q-card-head-left" }, [
+        createIcon("device", 14),
+        el("span", { class: "q-card-title" }, "PWA · APP INSTALL"),
+      ]),
+      el("div", { class: "q-row-flex w-auto flex-wrap" }, [
+        el(
+          "span",
+          { class: `q-badge${online ? "" : " signal"}` },
+          online ? (swSupported ? "OFFLINE READY" : "ONLINE") : "OFFLINE"
+        ),
+        el("span", { class: badgeCls }, badgeText),
+      ]),
+    ]),
+    el("div", { class: "q-card-body" }, [
+      el("div", { class: "q-row-flex justify-between flex-wrap" }, [
+        el("span", { class: "mono text-10 ink-sec" }, subHint),
+        ctx.canInstall && !isStandalone
+          ? el(
+              "button",
+              {
+                type: "button",
+                class: "q-btn primary",
+                onClick: () => ctx.triggerInstall?.(),
+              },
+              [createIcon("download", 14), "INSTALL APP"]
+            )
+          : null,
       ]),
     ]),
   ]);

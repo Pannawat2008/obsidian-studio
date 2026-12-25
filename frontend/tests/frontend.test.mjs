@@ -19,6 +19,11 @@ import {
   isEncryptedBlobBytes,
 } from "../js/crypto.js";
 import { mergeManifests, formatSyncAge } from "../js/storage/sync-merge.js";
+import {
+  queuePendingBlob,
+  reconcilePendingBlobs,
+  summarizeMirrorState,
+} from "../js/storage/offline-mirror.js";
 
 test("validation mirrors YouTube title and tag limits", () => {
   assert.equal(TITLE_MAX_CHARS, 100);
@@ -159,4 +164,35 @@ test("formatSyncAge formats elapsed intervals cleanly", () => {
   assert.equal(formatSyncAge(now - 2 * 60_000, now), "2m");
   assert.equal(formatSyncAge(now - 3 * 3600_000, now), "3h");
   assert.equal(formatSyncAge(now - 2 * 86400_000, now), "2d");
+});
+
+test("offline mirror outbox deduplicates, reconciles uploaded blobs, and summarizes states", () => {
+  let q = queuePendingBlob([], "sha-1");
+  q = queuePendingBlob(q, "sha-1");
+  q = queuePendingBlob(q, "sha-2");
+  assert.deepEqual(q, ["sha-1", "sha-2"]);
+
+  const remaining = reconcilePendingBlobs(q, { "sha-1": "drive-id-1" });
+  assert.deepEqual(remaining, ["sha-2"]);
+
+  assert.deepEqual(
+    summarizeMirrorState({ dirty: false, pendingBlobs: [], online: false, connected: false }),
+    { badge: "OFFLINE", pendingCount: 0, hasQueued: false }
+  );
+  assert.deepEqual(
+    summarizeMirrorState({ dirty: true, pendingBlobs: ["sha-2"], online: false, connected: false }),
+    { badge: "OFFLINE", pendingCount: 1, hasQueued: true }
+  );
+  assert.deepEqual(
+    summarizeMirrorState({ dirty: false, pendingBlobs: ["sha-2"], online: true, connected: true }),
+    { badge: "QUEUED", pendingCount: 1, hasQueued: true }
+  );
+  assert.deepEqual(
+    summarizeMirrorState({ dirty: false, pendingBlobs: [], online: true, connected: false }),
+    { badge: "RE-AUTH", pendingCount: 0, hasQueued: false }
+  );
+  assert.deepEqual(
+    summarizeMirrorState({ dirty: false, pendingBlobs: [], online: true, connected: true }),
+    { badge: "SYNCED", pendingCount: 0, hasQueued: false }
+  );
 });

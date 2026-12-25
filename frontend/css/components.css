@@ -986,6 +986,18 @@
   color: var(--ink-secondary);
 }
 
+.sync-badge.offline {
+  border-color: var(--border-active);
+  background: var(--bg-void);
+  color: var(--ink-secondary);
+}
+
+.sync-badge.queued {
+  border-color: var(--signal-bright);
+  background: var(--signal-dim);
+  color: var(--signal-bright);
+}
+
 /* Compact button/segment sizing for ultra-narrow phones (<= 400px) */
 @media (max-width: 440px) {
   .hide-xs {

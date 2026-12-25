@@ -7,6 +7,11 @@ import { sanitizeFilename, validateExternalUrl } from "../validation.js";
 import { uid } from "../dom.js";
 import { computeStatsLocal } from "./local-vault.js";
 import { mergeManifests, normalizeManifest } from "./sync-merge.js";
+import {
+  DriveOfflineMirror,
+  queuePendingBlob,
+  reconcilePendingBlobs,
+} from "./offline-mirror.js";
 
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 const FOLDER_NAME = "ObsidianStudio";
@@ -14,6 +19,14 @@ const MANIFEST_NAME = "workspace-manifest.json";
 const DEFAULT_QUOTA_BYTES = 15 * 1024 * 1024 * 1024; // 15 GB default Drive indicator
 const GIS_SRC = "https://accounts.google.com/gsi/client";
 const DRIVE_SESSION_KEY = "obsidian_drive_session_v1";
+
+function isOnline() {
+  return typeof navigator === "undefined" ? true : navigator.onLine !== false;
+}
+
+function isNetworkError(err) {
+  return err?.name === "TypeError" || /failed to fetch|networkerror|offline/i.test(String(err?.message || ""));
+}
 
 function loadGisScript() {
   if (globalThis.google?.accounts?.oauth2) {
@@ -76,10 +89,15 @@ export class GoogleDriveAdapter {
     this.manifestFileId = "";
     this.remoteModifiedTime = "";
     this.lastSyncedAt = null;
-    this.syncStatus = "idle"; // idle | syncing | synced | stale
+    this.syncStatus = "idle"; // idle | syncing | synced | stale | offline | queued
     this._opQueue = Promise.resolve();
     this.manifest = normalizeManifest({});
     this.quotaBytes = DEFAULT_QUOTA_BYTES;
+    this.mirror = new DriveOfflineMirror();
+    this.dirty = false;
+    this.pendingBlobs = [];
+    this.mirrorSavedAt = null;
+    this.mirrorLoaded = false;
   }
 
   setClientId(id) {
@@ -88,6 +106,69 @@ export class GoogleDriveAdapter {
 
   isConnected() {
     return Boolean(this.accessToken && this.folderId);
+  }
+
+  isAvailableOffline() {
+    return Boolean(this.isConnected() || this.mirrorLoaded);
+  }
+
+  getMirrorStats() {
+    return {
+      cached: this.mirrorLoaded,
+      dirty: this.dirty,
+      pendingBlobs: this.pendingBlobs.length,
+      savedAt: this.mirrorSavedAt,
+    };
+  }
+
+  async loadMirror() {
+    const snap = await this.mirror.loadSnapshot();
+    if (snap && snap.manifest) {
+      this.manifest = normalizeManifest(snap.manifest);
+      this.remoteModifiedTime = snap.remoteModifiedTime || "";
+      if (snap.quotaBytes && Number(snap.quotaBytes) > 0) {
+        this.quotaBytes = Number(snap.quotaBytes);
+      }
+      if (snap.driveTotalUsageBytes !== undefined && snap.driveTotalUsageBytes !== null) {
+        this.driveTotalUsageBytes = Number(snap.driveTotalUsageBytes);
+      }
+      this.dirty = Boolean(snap.dirty);
+      this.pendingBlobs = Array.isArray(snap.pendingBlobs) ? snap.pendingBlobs : [];
+      this.mirrorSavedAt = snap.savedAt || null;
+      this.mirrorLoaded = true;
+      if (this.dirty || this.pendingBlobs.length > 0) {
+        this.syncStatus = "queued";
+      } else if (!isOnline()) {
+        this.syncStatus = "offline";
+      }
+      return true;
+    }
+    return false;
+  }
+
+  async persistMirror() {
+    this.mirrorSavedAt = Date.now();
+    this.mirrorLoaded = true;
+    await this.mirror.saveSnapshot({
+      manifest: this.manifest,
+      remoteModifiedTime: this.remoteModifiedTime,
+      quotaBytes: this.quotaBytes,
+      driveTotalUsageBytes: this.driveTotalUsageBytes,
+      dirty: this.dirty,
+      pendingBlobs: this.pendingBlobs,
+      savedAt: this.mirrorSavedAt,
+    });
+  }
+
+  async clearCache() {
+    await this.mirror.clearMirror();
+    this.mirrorLoaded = false;
+    this.mirrorSavedAt = null;
+    this.dirty = false;
+    this.pendingBlobs = [];
+    if (!this.isConnected()) {
+      this.manifest = normalizeManifest({});
+    }
   }
 
   enqueue(fn) {
@@ -156,7 +237,7 @@ export class GoogleDriveAdapter {
     }
   }
 
-  async disconnect() {
+  async disconnect({ clearCache = false } = {}) {
     if (this.accessToken && globalThis.google?.accounts?.oauth2?.revoke) {
       try {
         globalThis.google.accounts.oauth2.revoke(this.accessToken);
@@ -165,6 +246,9 @@ export class GoogleDriveAdapter {
       }
     }
     clearDriveSession();
+    if (clearCache) {
+      await this.clearCache();
+    }
     this.accessToken = "";
     this.tokenExpiresAt = 0;
     this.driveTotalUsageBytes = null;
@@ -173,6 +257,36 @@ export class GoogleDriveAdapter {
     this.remoteModifiedTime = "";
     this.lastSyncedAt = null;
     this.syncStatus = "idle";
+  }
+
+  async flushPendingBlobs() {
+    if (!this.isConnected() || !isOnline() || this.pendingBlobs.length === 0) {
+      return 0;
+    }
+    let flushed = 0;
+    const stillPending = [];
+    for (const sha of this.pendingBlobs) {
+      if (this.manifest.blobFileIds[sha]) {
+        continue;
+      }
+      const data = await this.mirror.getBlob(sha);
+      if (!data) {
+        continue;
+      }
+      const asset = this.manifest.assets.find((a) => a.sha256 === sha);
+      try {
+        await this.uploadBinaryToDrive(sha, data, asset?.mime_type || "application/octet-stream");
+        flushed += 1;
+      } catch (err) {
+        if (isNetworkError(err) || !isOnline() || String(err?.message || "").includes("401")) {
+          stillPending.push(sha);
+        } else {
+          stillPending.push(sha);
+        }
+      }
+    }
+    this.pendingBlobs = reconcilePendingBlobs(stillPending, this.manifest.blobFileIds);
+    return flushed;
   }
 
   async fetchRemoteMeta() {
@@ -190,9 +304,14 @@ export class GoogleDriveAdapter {
   }
 
   async syncNow({ silent = false, force = false } = {}) {
+    if (!isOnline()) {
+      this.syncStatus = this.dirty || this.pendingBlobs.length > 0 ? "queued" : "offline";
+      return { synced: false, offline: true, stale: false, changed: false, remoteWins: 0 };
+    }
+
     if (!this.accessToken || !this.manifestFileId) {
       if (silent) {
-        this.syncStatus = "stale";
+        this.syncStatus = this.dirty || this.pendingBlobs.length > 0 ? "queued" : "stale";
         return { synced: false, stale: true, changed: false, remoteWins: 0 };
       }
       await this.connect();
@@ -203,9 +322,12 @@ export class GoogleDriveAdapter {
       const prevStatus = this.syncStatus;
       this.syncStatus = "syncing";
       try {
+        await this.flushPendingBlobs();
         const meta = await this.fetchRemoteMeta();
         if (
           !force &&
+          !this.dirty &&
+          this.pendingBlobs.length === 0 &&
           this.remoteModifiedTime &&
           meta.modifiedTime === this.remoteModifiedTime
         ) {
@@ -219,12 +341,15 @@ export class GoogleDriveAdapter {
         this.manifest = merged.manifest;
         this.remoteModifiedTime = meta.modifiedTime || this.remoteModifiedTime;
 
-        if (merged.needsUpload) {
+        if (merged.needsUpload || this.dirty) {
           await this.uploadManifestPayload(this.manifest);
         }
 
+        this.dirty = false;
+        this.pendingBlobs = reconcilePendingBlobs(this.pendingBlobs, this.manifest.blobFileIds);
         this.lastSyncedAt = Date.now();
-        this.syncStatus = "synced";
+        this.syncStatus = this.pendingBlobs.length > 0 ? "queued" : "synced";
+        await this.persistMirror();
         return {
           synced: true,
           stale: false,
@@ -232,11 +357,16 @@ export class GoogleDriveAdapter {
           remoteWins: merged.remoteWins,
         };
       } catch (err) {
+        if (!isOnline() || isNetworkError(err)) {
+          this.syncStatus = this.dirty || this.pendingBlobs.length > 0 ? "queued" : "offline";
+          return { synced: false, offline: true, stale: false, changed: false, remoteWins: 0 };
+        }
         if (String(err?.message || "").includes("401")) {
           if (silent) {
-            this.syncStatus = "stale";
+            this.syncStatus = this.dirty || this.pendingBlobs.length > 0 ? "queued" : "stale";
             return { synced: false, stale: true, changed: false, remoteWins: 0 };
           }
+          clearDriveSession();
           this.accessToken = "";
           this.syncStatus = "stale";
           await this.connect();
@@ -297,14 +427,32 @@ export class GoogleDriveAdapter {
     if (mJson.files && mJson.files.length > 0) {
       this.manifestFileId = mJson.files[0].id;
       this.remoteModifiedTime = mJson.files[0].modifiedTime || "";
-      this.manifest = await this.fetchRemoteManifest();
+      const remote = await this.fetchRemoteManifest();
+      if (this.dirty || this.pendingBlobs.length > 0) {
+        await this.flushPendingBlobs();
+        const merged = mergeManifests(this.manifest, remote);
+        this.manifest = merged.manifest;
+        if (merged.needsUpload) {
+          await this.uploadManifestPayload(this.manifest);
+        }
+      } else {
+        this.manifest = remote;
+      }
+      this.dirty = false;
+      this.pendingBlobs = reconcilePendingBlobs(this.pendingBlobs, this.manifest.blobFileIds);
       this.lastSyncedAt = Date.now();
-      this.syncStatus = "synced";
+      this.syncStatus = this.pendingBlobs.length > 0 ? "queued" : "synced";
     } else {
-      this.manifest = normalizeManifest({});
+      if (!this.dirty && this.manifest.projects.length === 0) {
+        this.manifest = normalizeManifest({});
+      } else {
+        await this.flushPendingBlobs();
+      }
       await this.uploadManifestPayload(this.manifest);
+      this.dirty = false;
+      this.pendingBlobs = reconcilePendingBlobs(this.pendingBlobs, this.manifest.blobFileIds);
       this.lastSyncedAt = Date.now();
-      this.syncStatus = "synced";
+      this.syncStatus = this.pendingBlobs.length > 0 ? "queued" : "synced";
     }
 
     // Fetch real Drive storage quota if available
@@ -322,6 +470,8 @@ export class GoogleDriveAdapter {
     } catch {
       // keep default 15 GB quota indicator
     }
+
+    await this.persistMirror();
   }
 
   async uploadManifestPayload(manifestObj) {
@@ -373,8 +523,19 @@ export class GoogleDriveAdapter {
 
   async saveManifest() {
     return this.enqueue(async () => {
-      if (this.manifestFileId) {
-        try {
+      // Always persist locally first so offline edits are durable immediately
+      await this.persistMirror();
+
+      if (!this.isConnected() || !isOnline()) {
+        this.dirty = true;
+        this.syncStatus = "queued";
+        await this.persistMirror();
+        return;
+      }
+
+      try {
+        await this.flushPendingBlobs();
+        if (this.manifestFileId) {
           const meta = await this.fetchRemoteMeta();
           if (
             meta?.modifiedTime &&
@@ -385,16 +546,28 @@ export class GoogleDriveAdapter {
             const merged = mergeManifests(this.manifest, remote);
             this.manifest = merged.manifest;
           }
-        } catch (err) {
-          if (String(err?.message || "").includes("401")) {
-            this.syncStatus = "stale";
-          }
-          throw err;
         }
+        await this.uploadManifestPayload(this.manifest);
+        this.dirty = false;
+        this.pendingBlobs = reconcilePendingBlobs(this.pendingBlobs, this.manifest.blobFileIds);
+        this.lastSyncedAt = Date.now();
+        this.syncStatus = this.pendingBlobs.length > 0 ? "queued" : "synced";
+        await this.persistMirror();
+      } catch (err) {
+        if (!isOnline() || isNetworkError(err)) {
+          this.dirty = true;
+          this.syncStatus = "queued";
+          await this.persistMirror();
+          return;
+        }
+        if (String(err?.message || "").includes("401")) {
+          this.dirty = true;
+          this.syncStatus = "queued";
+          await this.persistMirror();
+          return;
+        }
+        throw err;
       }
-      await this.uploadManifestPayload(this.manifest);
-      this.lastSyncedAt = Date.now();
-      this.syncStatus = "synced";
     });
   }
 
@@ -429,7 +602,7 @@ export class GoogleDriveAdapter {
   }
 
   async listProjects() {
-    if (!this.isConnected()) return [];
+    if (!this.isAvailableOffline()) return [];
     return [...(this.manifest.projects || [])].sort((a, b) =>
       String(b.updated_at || "").localeCompare(String(a.updated_at || ""))
     );
@@ -459,7 +632,7 @@ export class GoogleDriveAdapter {
   }
 
   async listAssets(projectId = null) {
-    if (!this.isConnected()) return [];
+    if (!this.isAvailableOffline()) return [];
     const list = projectId
       ? this.manifest.assets.filter((a) => a.project_id === projectId)
       : [...this.manifest.assets];
@@ -470,7 +643,26 @@ export class GoogleDriveAdapter {
 
   async putAssetBytes({ id, projectId, kind, name, mimeType, arrayBuffer, encrypted }) {
     const sha256 = await sha256Hex(arrayBuffer);
-    await this.uploadBinaryToDrive(sha256, arrayBuffer, mimeType);
+    await this.mirror.putBlob(sha256, arrayBuffer, mimeType || "application/octet-stream");
+
+    if (this.isConnected() && isOnline()) {
+      try {
+        await this.uploadBinaryToDrive(sha256, arrayBuffer, mimeType);
+      } catch (err) {
+        if (!isOnline() || isNetworkError(err) || String(err?.message || "").includes("401")) {
+          this.pendingBlobs = queuePendingBlob(this.pendingBlobs, sha256);
+          this.dirty = true;
+          this.syncStatus = "queued";
+        } else {
+          throw err;
+        }
+      }
+    } else {
+      this.pendingBlobs = queuePendingBlob(this.pendingBlobs, sha256);
+      this.dirty = true;
+      this.syncStatus = "queued";
+    }
+
     const record = {
       id: id || uid("ast"),
       project_id: projectId,
@@ -509,12 +701,16 @@ export class GoogleDriveAdapter {
   }
 
   async getAssetBytes(asset) {
+    const cached = await this.mirror.getBlob(asset.sha256);
+    if (cached) return cached;
     const fileId = this.manifest.blobFileIds[asset.sha256];
     if (!fileId) throw new Error("Blob missing on Google Drive");
     const res = await this.gfetch(
       `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`
     );
-    return res.arrayBuffer();
+    const buf = await res.arrayBuffer();
+    await this.mirror.putBlob(asset.sha256, buf, asset.mime_type || "application/octet-stream");
+    return buf;
   }
 
   async deleteAsset(assetId) {

@@ -64,21 +64,41 @@ export class StorageManager {
   }
 
   getSyncInfo() {
+    const online = typeof navigator === "undefined" ? true : navigator.onLine !== false;
     if (this.activeKind === "drive") {
+      const mirrorStats = this.drive.getMirrorStats();
+      const pendingCount = mirrorStats.pendingBlobs;
+      let status = this.drive.syncStatus;
+      if (!online) status = mirrorStats.dirty || pendingCount > 0 ? "queued" : "offline";
+      else if (mirrorStats.dirty || pendingCount > 0) status = "queued";
+      else if (!this.drive.isConnected()) status = "stale";
       return {
         kind: "drive",
-        status: this.drive.isConnected() ? this.drive.syncStatus : "stale",
+        status,
+        online,
+        dirty: mirrorStats.dirty,
+        pendingCount,
         lastSyncedAt: this.drive.lastSyncedAt,
       };
     }
     if (this.activeKind === "rust") {
       return {
         kind: "rust",
-        status: this.rustLastSyncedAt ? "synced" : "idle",
+        status: !online ? "offline" : this.rustLastSyncedAt ? "synced" : "idle",
+        online,
+        dirty: false,
+        pendingCount: 0,
         lastSyncedAt: this.rustLastSyncedAt,
       };
     }
-    return { kind: "local", status: "local", lastSyncedAt: null };
+    return {
+      kind: "local",
+      status: online ? "local" : "offline",
+      online,
+      dirty: false,
+      pendingCount: 0,
+      lastSyncedAt: null,
+    };
   }
 
   async syncNow({ silent = false } = {}) {
@@ -164,12 +184,19 @@ export class StorageManager {
       }
     }
 
-    // Preserve active Google Drive mode & restore valid session token across reloads
+    // Preserve active Google Drive mode: load offline cache mirror FIRST, then restore session if online
     if (this.prefs.adapter === "drive" && this.prefs.driveClientId) {
       this.drive.setClientId(this.prefs.driveClientId);
       this.activeKind = "drive";
+      await this.drive.loadMirror();
+      const online = typeof navigator === "undefined" ? true : navigator.onLine !== false;
+      if (!online) {
+        this.drive.syncStatus =
+          this.drive.dirty || this.drive.pendingBlobs.length > 0 ? "queued" : "offline";
+        return { mode: "drive", sameOrigin: false, authStatus: null, driveRestored: false };
+      }
       const restored = await this.drive.restoreSession();
-      if (!restored) {
+      if (!restored && !this.drive.dirty && this.drive.pendingBlobs.length === 0) {
         this.drive.syncStatus = "stale";
       }
       return { mode: "drive", sameOrigin: false, authStatus: null, driveRestored: restored };
