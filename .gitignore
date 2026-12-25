@@ -1,0 +1,27 @@
+# Build artifacts
+/target/
+**/target/
+
+# Local runtime data & secrets (NEVER commit personal data or secrets)
+/data/
+.env
+.env.*
+!.env.example
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.obvault
+.secret_key
+
+# OS & editors
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Node (in case local tools are used)
+node_modules/

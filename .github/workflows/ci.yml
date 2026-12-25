@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  rust-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Rust tests
+        run: cargo test --workspace
+
+  frontend-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Ensure zero innerHTML usage
+        run: |
+          if grep -rn "innerHTML" frontend/js/; then
+            echo "ERROR: innerHTML is forbidden in frontend/js/"
+            exit 1
+          fi
+      - name: Ensure zero inline style attributes
+        run: |
+          if grep -rn "style:" frontend/js/; then
+            echo "ERROR: inline style attributes violate CSP style-src 'self'"
+            exit 1
+          fi
+      - name: Frontend unit tests
+        run: node --test frontend/tests/frontend.test.mjs

@@ -1,0 +1,16 @@
+{
+  "name": "Obsidian Studio",
+  "short_name": "Obsidian",
+  "description": "Zero-fillet deep obsidian YouTube creator workspace: Plan, File, Data, Storage.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#050507",
+  "theme_color": "#050507",
+  "icons": [
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

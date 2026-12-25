@@ -1,0 +1,19 @@
+services:
+  obsidian-studio:
+    build: .
+    container_name: obsidian-studio
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      OBSIDIAN_BIND: "0.0.0.0:8080"
+      OBSIDIAN_DATA_DIR: "/data"
+      OBSIDIAN_FRONTEND_DIR: "/app/frontend"
+    volumes:
+      - obsidian_data:/data
+
+volumes:
+  obsidian_data:
