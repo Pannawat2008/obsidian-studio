@@ -67,15 +67,21 @@ export class StorageManager {
   }
 
   async init() {
-    // Auto-detect same-origin Rust server (verifies JSON content-type + service ID)
-    const sameOriginProbe = new RustApiAdapter("", "");
-    const health = await sameOriginProbe.probeHealth();
-    if (health) {
-      this.serverDetected = true;
-      this.rust.configure("", "");
-      this.activeKind = "rust";
-      const status = await this.rust.authStatus().catch(() => ({ configured: true, authenticated: false }));
-      return { mode: "rust", sameOrigin: true, authStatus: status };
+    // Skip same-origin Rust API probe on static GitHub Pages hosts (prevents harmless 404 console noise).
+    const isStaticPages =
+      typeof window !== "undefined" &&
+      window.location.hostname.endsWith(".github.io");
+    if (!isStaticPages) {
+      // Auto-detect same-origin Rust server (verifies JSON content-type + service ID)
+      const sameOriginProbe = new RustApiAdapter("", "");
+      const health = await sameOriginProbe.probeHealth();
+      if (health) {
+        this.serverDetected = true;
+        this.rust.configure("", "");
+        this.activeKind = "rust";
+        const status = await this.rust.authStatus().catch(() => ({ configured: true, authenticated: false }));
+        return { mode: "rust", sameOrigin: true, authStatus: status };
+      }
     }
 
     // Check saved remote Rust server preference (if configured from GitHub Pages)
