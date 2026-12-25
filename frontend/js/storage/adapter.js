@@ -101,7 +101,41 @@ export class StorageManager {
     savePrefs(this.prefs);
   }
 
+  async applyLocalQuota(mode) {
+    const m = String(mode || "2g").toLowerCase();
+    const map = {
+      "512m": 512 * 1024 * 1024,
+      "2g": 2 * 1024 * 1024 * 1024,
+      "5g": 5 * 1024 * 1024 * 1024,
+      "10g": 10 * 1024 * 1024 * 1024,
+    };
+    if (m === "auto") {
+      this.local.setQuotaBytes(await this.local.detectAutoQuotaBytes());
+    } else if (map[m]) {
+      this.local.setQuotaBytes(map[m]);
+    } else {
+      this.local.setQuotaBytes(map["2g"]);
+    }
+  }
+
+  getLocalQuotaMode() {
+    return String(this.prefs.localQuotaMode || "2g").toLowerCase();
+  }
+
+  async setLocalQuotaMode(mode) {
+    const normalized = ["512m", "2g", "5g", "10g", "auto"].includes(
+      String(mode || "").toLowerCase()
+    )
+      ? String(mode).toLowerCase()
+      : "2g";
+    this.prefs.localQuotaMode = normalized;
+    this.persistPrefs();
+    await this.applyLocalQuota(normalized);
+  }
+
   async init() {
+    await this.applyLocalQuota(this.prefs.localQuotaMode || "2g");
+
     // Skip same-origin Rust API probe on static GitHub Pages hosts (prevents harmless 404 console noise).
     const isStaticPages =
       typeof window !== "undefined" &&
@@ -128,6 +162,17 @@ export class StorageManager {
         const status = await this.rust.authStatus().catch(() => ({ configured: true, authenticated: false }));
         return { mode: "rust", sameOrigin: false, authStatus: status };
       }
+    }
+
+    // Preserve active Google Drive mode & restore valid session token across reloads
+    if (this.prefs.adapter === "drive" && this.prefs.driveClientId) {
+      this.drive.setClientId(this.prefs.driveClientId);
+      this.activeKind = "drive";
+      const restored = await this.drive.restoreSession();
+      if (!restored) {
+        this.drive.syncStatus = "stale";
+      }
+      return { mode: "drive", sameOrigin: false, authStatus: null, driveRestored: restored };
     }
 
     this.activeKind = "local";

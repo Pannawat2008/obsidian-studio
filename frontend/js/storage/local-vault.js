@@ -78,6 +78,28 @@ export class LocalVaultAdapter {
     this.quotaBytes = DEFAULT_QUOTA_BYTES;
   }
 
+  setQuotaBytes(bytes) {
+    const minBytes = 64 * 1024 * 1024;
+    const parsed = Number(bytes);
+    if (Number.isFinite(parsed) && parsed >= minBytes) {
+      this.quotaBytes = Math.floor(parsed);
+    }
+  }
+
+  async detectAutoQuotaBytes() {
+    try {
+      if (navigator?.storage?.estimate) {
+        const est = await navigator.storage.estimate();
+        if (est?.quota && Number(est.quota) > 0) {
+          return Math.max(DEFAULT_QUOTA_BYTES, Math.floor(Number(est.quota) * 0.8));
+        }
+      }
+    } catch {
+      // fall through to 2 GiB default
+    }
+    return 2 * 1024 * 1024 * 1024;
+  }
+
   async db() {
     if (!this.dbPromise) {
       this.dbPromise = openDb();

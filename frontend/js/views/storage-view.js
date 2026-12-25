@@ -6,9 +6,12 @@ import { createIcon } from "../icons.js";
 import { downloadBlob, el, formatBytes, iconBtn, showToast, svgProgressBar } from "../dom.js";
 
 export function renderStorageView(container, ctx) {
+  const sm = ctx.storage;
+  const fallbackQuota =
+    sm.activeKind === "drive" ? sm.drive.quotaBytes : sm.local.quotaBytes;
   const stats = ctx.storageStats || {
     used_bytes: 0,
-    quota_bytes: 512 * 1024 * 1024,
+    quota_bytes: fallbackQuota,
     percent: 0,
     status: "normal",
     asset_count: 0,
@@ -18,7 +21,9 @@ export function renderStorageView(container, ctx) {
     by_project: [],
   };
 
-  const sm = ctx.storage;
+  const backendTag =
+    sm.activeKind === "drive" ? "DRIVE" : sm.activeKind === "rust" ? "RUST" : "LOCAL";
+  const driveNeedsReconnect = sm.activeKind === "drive" && !sm.drive.isConnected();
 
   // 1. Segmented Capacity Bar Card (CSP-safe SVG rects)
   const capSegments = (stats.by_category || [])
@@ -33,7 +38,7 @@ export function renderStorageView(container, ctx) {
     el("div", { class: "q-card-head" }, [
       el("div", { class: "q-card-head-left" }, [
         createIcon("storage", 14),
-        el("span", { class: "q-card-title" }, "CAPACITY"),
+        el("span", { class: "q-card-title" }, `CAPACITY · ${backendTag}`),
       ]),
       el("div", { class: "q-row-flex w-auto" }, [
         el(
@@ -50,12 +55,41 @@ export function renderStorageView(container, ctx) {
       ]),
     ]),
     el("div", { class: "q-card-body" }, [
+      driveNeedsReconnect
+        ? el("div", { class: "q-row-flex justify-between flex-wrap" }, [
+            el("span", { class: "mono text-11 ink-signal" }, "DRIVE SESSION EXPIRED — RECONNECT TO SYNC"),
+            el(
+              "button",
+              {
+                type: "button",
+                class: "q-btn primary",
+                onClick: async () => {
+                  try {
+                    await sm.drive.connect();
+                    showToast("cloud", "Google Drive connected");
+                    await ctx.reloadAllAndRender();
+                  } catch (err) {
+                    showToast("alert", err.message, "signal");
+                  }
+                },
+              },
+              [createIcon("cloud", 14), "RECONNECT DRIVE"]
+            ),
+          ])
+        : null,
       svgProgressBar(capSegments, false, stats.percent),
       el("div", { class: "q-row-flex justify-between flex-wrap" }, [
         el("div", { class: "q-row-flex w-auto flex-wrap" }, [
           ...(stats.by_category || []).map((c) =>
             el("span", { class: "q-badge" }, `${c.kind.toUpperCase()} ${c.count}`)
           ),
+          sm.activeKind === "drive" && stats.drive_total_usage_bytes != null
+            ? el(
+                "span",
+                { class: "q-badge active" },
+                `DRIVE USED ${formatBytes(stats.drive_total_usage_bytes)} / ${formatBytes(stats.quota_bytes)}`
+              )
+            : null,
         ]),
         el("div", { class: "q-row-flex w-auto" }, [
           el(
@@ -104,7 +138,7 @@ export function renderStorageView(container, ctx) {
           : el(
               "span",
               { class: `q-badge${sm.drive.isConnected() ? " signal" : ""}` },
-              sm.drive.isConnected() ? "LINKED" : "OFF"
+              sm.drive.isConnected() ? "LINKED" : selected ? "RE-AUTH" : "OFF"
             );
 
       return el(
@@ -141,7 +175,9 @@ export function renderStorageView(container, ctx) {
   // Active adapter configuration panel
   const panelKind = ctx.storageUi.panel || sm.activeKind;
   let adapterPanel = null;
-  if (panelKind === "rust") {
+  if (panelKind === "local") {
+    adapterPanel = buildLocalConfigPanel(ctx);
+  } else if (panelKind === "rust") {
     adapterPanel = buildRustConfigPanel(ctx);
   } else if (panelKind === "drive") {
     adapterPanel = buildDriveConfigPanel(ctx);
@@ -212,6 +248,58 @@ export function renderStorageView(container, ctx) {
   if (adapterPanel) container.appendChild(adapterPanel);
   container.appendChild(el("div", { class: "q-grid-2" }, [catCard, projCard]));
   container.appendChild(el("div", { class: "q-grid-2" }, [vaultCard, archiveCard]));
+}
+
+function buildLocalConfigPanel(ctx) {
+  const sm = ctx.storage;
+  const activeMode = sm.getLocalQuotaMode();
+  const options = [
+    { id: "512m", label: "512M" },
+    { id: "2g", label: "2G" },
+    { id: "5g", label: "5G" },
+    { id: "10g", label: "10G" },
+    { id: "auto", label: "AUTO" },
+  ];
+
+  const segGroup = el(
+    "div",
+    { class: "q-seg-group", role: "group", "aria-label": "Local Vault soft quota" },
+    options.map((opt) =>
+      el(
+        "button",
+        {
+          type: "button",
+          class: `q-seg-btn${activeMode === opt.id ? " active" : ""}`,
+          onClick: async () => {
+            await sm.setLocalQuotaMode(opt.id);
+            showToast("storage", `Local cap: ${opt.label}`);
+            await ctx.reloadStorageAndRender();
+          },
+        },
+        opt.label
+      )
+    )
+  );
+
+  return el("section", { class: "q-card" }, [
+    el("div", { class: "q-card-head" }, [
+      el("div", { class: "q-card-head-left" }, [
+        createIcon("device", 14),
+        el("span", { class: "q-card-title" }, "LOCAL VAULT CAP"),
+      ]),
+      el("span", { class: "q-badge" }, activeMode.toUpperCase()),
+    ]),
+    el("div", { class: "q-card-body" }, [
+      el("div", { class: "q-row-flex justify-between flex-wrap" }, [
+        segGroup,
+        el(
+          "span",
+          { class: "mono text-10 ink-muted" },
+          "Soft indicator only · Drive uses real account limit"
+        ),
+      ]),
+    ]),
+  ]);
 }
 
 function buildRustConfigPanel(ctx) {

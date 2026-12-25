@@ -13,6 +13,7 @@ const FOLDER_NAME = "ObsidianStudio";
 const MANIFEST_NAME = "workspace-manifest.json";
 const DEFAULT_QUOTA_BYTES = 15 * 1024 * 1024 * 1024; // 15 GB default Drive indicator
 const GIS_SRC = "https://accounts.google.com/gsi/client";
+const DRIVE_SESSION_KEY = "obsidian_drive_session_v1";
 
 function loadGisScript() {
   if (globalThis.google?.accounts?.oauth2) {
@@ -35,12 +36,42 @@ function loadGisScript() {
   });
 }
 
+function saveDriveSession(clientId, accessToken, expiresAt) {
+  try {
+    sessionStorage.setItem(
+      DRIVE_SESSION_KEY,
+      JSON.stringify({ clientId, accessToken, expiresAt })
+    );
+  } catch {
+    // ignore storage errors (e.g. Node tests or restricted private mode)
+  }
+}
+
+function clearDriveSession() {
+  try {
+    sessionStorage.removeItem(DRIVE_SESSION_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function readDriveSession() {
+  try {
+    const raw = sessionStorage.getItem(DRIVE_SESSION_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
 export class GoogleDriveAdapter {
   constructor(clientId = "") {
     this.kind = "drive";
     this.label = "Google Drive";
     this.clientId = String(clientId || "").trim();
     this.accessToken = "";
+    this.tokenExpiresAt = 0;
+    this.driveTotalUsageBytes = null;
     this.folderId = "";
     this.manifestFileId = "";
     this.remoteModifiedTime = "";
@@ -70,7 +101,7 @@ export class GoogleDriveAdapter {
       throw new Error("Enter your Google OAuth Client ID first");
     }
     await loadGisScript();
-    const token = await new Promise((resolve, reject) => {
+    const tokenResp = await new Promise((resolve, reject) => {
       const client = globalThis.google.accounts.oauth2.initTokenClient({
         client_id: this.clientId,
         scope: DRIVE_SCOPE,
@@ -78,16 +109,51 @@ export class GoogleDriveAdapter {
           if (resp.error) {
             reject(new Error(resp.error_description || resp.error));
           } else {
-            resolve(resp.access_token);
+            resolve(resp);
           }
         },
       });
       client.requestAccessToken({ prompt: "consent" });
     });
-    this.accessToken = token;
+    const expiresSec = Math.max(60, Number(tokenResp.expires_in || 3500) - 60);
+    this.accessToken = tokenResp.access_token;
+    this.tokenExpiresAt = Date.now() + expiresSec * 1000;
+    saveDriveSession(this.clientId, this.accessToken, this.tokenExpiresAt);
     this.syncStatus = "syncing";
     await this.ensureFolderAndManifest();
     return true;
+  }
+
+  async restoreSession() {
+    const saved = readDriveSession();
+    if (
+      !saved ||
+      !saved.accessToken ||
+      saved.clientId !== this.clientId ||
+      Date.now() >= Number(saved.expiresAt || 0)
+    ) {
+      clearDriveSession();
+      this.accessToken = "";
+      this.tokenExpiresAt = 0;
+      this.syncStatus = "stale";
+      return false;
+    }
+
+    this.accessToken = saved.accessToken;
+    this.tokenExpiresAt = Number(saved.expiresAt);
+    this.syncStatus = "syncing";
+    try {
+      await this.ensureFolderAndManifest();
+      return true;
+    } catch (err) {
+      if (String(err?.message || "").includes("401")) {
+        clearDriveSession();
+        this.accessToken = "";
+        this.tokenExpiresAt = 0;
+      }
+      this.syncStatus = "stale";
+      return false;
+    }
   }
 
   async disconnect() {
@@ -98,7 +164,10 @@ export class GoogleDriveAdapter {
         // ignore revoke error
       }
     }
+    clearDriveSession();
     this.accessToken = "";
+    this.tokenExpiresAt = 0;
+    this.driveTotalUsageBytes = null;
     this.folderId = "";
     this.manifestFileId = "";
     this.remoteModifiedTime = "";
@@ -244,11 +313,14 @@ export class GoogleDriveAdapter {
         "https://www.googleapis.com/drive/v3/about?fields=storageQuota"
       );
       const about = await aboutRes.json();
-      if (about?.storageQuota?.limit) {
+      if (about?.storageQuota?.limit && Number(about.storageQuota.limit) > 0) {
         this.quotaBytes = Number(about.storageQuota.limit);
       }
+      if (about?.storageQuota?.usage !== undefined) {
+        this.driveTotalUsageBytes = Number(about.storageQuota.usage);
+      }
     } catch {
-      // keep default soft quota
+      // keep default 15 GB quota indicator
     }
   }
 
@@ -455,7 +527,9 @@ export class GoogleDriveAdapter {
   async getStorageStats() {
     const refSet = new Set(this.manifest.assets.filter((a) => a.sha256).map((a) => a.sha256));
     const orphanCount = Object.keys(this.manifest.blobFileIds).filter((h) => !refSet.has(h)).length;
-    return computeStatsLocal(this.manifest.projects, this.manifest.assets, this.quotaBytes, orphanCount, 0);
+    const stats = computeStatsLocal(this.manifest.projects, this.manifest.assets, this.quotaBytes, orphanCount, 0);
+    stats.drive_total_usage_bytes = this.driveTotalUsageBytes;
+    return stats;
   }
 
   async cleanupOrphans() {
