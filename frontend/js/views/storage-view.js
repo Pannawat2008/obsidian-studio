@@ -40,7 +40,7 @@ export function renderStorageView(container, ctx) {
         createIcon("storage", 14),
         el("span", { class: "q-card-title" }, `CAPACITY · ${backendTag}`),
       ]),
-      el("div", { class: "q-row-flex w-auto" }, [
+      el("div", { class: "q-row-flex w-auto flex-wrap" }, [
         el(
           "span",
           { class: `q-badge${stats.status !== "normal" ? " signal" : " active"}` },
