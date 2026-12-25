@@ -158,11 +158,11 @@
 .workspace-title-input {
   flex: 1 1 auto;
   min-width: 0;
-  height: 30px;
+  height: 34px;
   border: 1px solid transparent;
   padding: 0 var(--sp-2);
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 17px;
+  font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--ink-primary);
   text-overflow: ellipsis;
@@ -271,7 +271,7 @@
 /* Phone Portrait (< 720px and taller than 520px) */
 @media (max-width: 719px) and (min-height: 521px) {
   :root {
-    --top-h: 44px;
+    --top-h: 48px;
     --bottom-h: 52px;
   }
 
@@ -355,7 +355,7 @@
 @media (orientation: landscape) and (max-height: 520px) {
   :root {
     --rail-w: 44px;
-    --top-h: 36px;
+    --top-h: 40px;
     --tap-min: 36px;
   }
 
@@ -440,6 +440,6 @@
 
   .workspace-title-input {
     padding: 0 var(--sp-1);
-    font-size: 13px;
+    font-size: 15px;
   }
 }

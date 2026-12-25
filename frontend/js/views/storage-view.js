@@ -315,6 +315,13 @@ function buildDriveConfigPanel(ctx) {
 
   const connect = async () => {
     try {
+      if (sm.drive.isConnected()) {
+        await sm.drive.syncNow();
+        sm.setMode("drive");
+        showToast("cloud", "Synced with Google Drive");
+        await ctx.reloadAllAndRender();
+        return;
+      }
       sm.setDriveClientId(cidInput.value.trim());
       await sm.drive.connect();
       sm.setMode("drive");

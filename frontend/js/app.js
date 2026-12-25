@@ -611,6 +611,24 @@ function render() {
       titleNode,
     ]),
     el("div", { class: "top-bar-right" }, [
+      storage.activeKind === "drive" || storage.activeKind === "rust"
+        ? iconBtn(
+            "refresh",
+            "Sync now",
+            async () => {
+              try {
+                if (storage.activeKind === "drive") {
+                  await storage.drive.syncNow();
+                }
+                await reloadAllAndRender();
+                showToast("refresh", "Synced");
+              } catch (err) {
+                showToast("alert", err.message, "signal");
+              }
+            },
+            { size: 15 }
+          )
+        : null,
       iconBtn(
         adapterIcon,
         `Storage: ${storage.adapter.label}`,

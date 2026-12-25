@@ -91,6 +91,22 @@ export class GoogleDriveAdapter {
     this.manifestFileId = "";
   }
 
+  async syncNow() {
+    if (!this.accessToken) {
+      return this.connect();
+    }
+    try {
+      await this.ensureFolderAndManifest();
+      return true;
+    } catch (err) {
+      if (String(err?.message || "").includes("401")) {
+        this.accessToken = "";
+        return this.connect();
+      }
+      throw err;
+    }
+  }
+
   async gfetch(url, opts = {}) {
     if (!this.accessToken) throw new Error("Google Drive not connected");
     const res = await fetch(url, {
