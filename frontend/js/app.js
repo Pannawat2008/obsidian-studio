@@ -15,6 +15,7 @@ import { renderPlanView } from "./views/plan-view.js";
 import { renderFileView } from "./views/file-view.js";
 import { renderDataView } from "./views/data-view.js";
 import { renderStorageView } from "./views/storage-view.js";
+import { openTeleprompterOverlay } from "./views/teleprompter.js";
 
 const PILLARS = [
   { id: "plan", icon: "plan", tip: "Plan (1)" },
@@ -99,6 +100,29 @@ function closeModal() {
   root.classList.remove("active");
 }
 
+function mountOverlay(node, onClose = null) {
+  closeModal();
+  const root = document.getElementById("overlay-root");
+  if (!root || !node) return;
+  state.modalCleanup = onClose;
+  root.appendChild(node);
+  root.classList.add("active");
+}
+
+function openTeleprompter() {
+  const project = activeProject();
+  if (!project) {
+    showToast("alert", "Select or create a video first", "signal");
+    return;
+  }
+  if (state.saveTimer) {
+    clearTimeout(state.saveTimer);
+    state.saveTimer = null;
+    saveProjectNow();
+  }
+  openTeleprompterOverlay({ project, mountOverlay, closeModal });
+}
+
 function openModal({ title, icon = "sample", body = [], narrow = false, onClose = null }) {
   closeModal();
   const root = document.getElementById("overlay-root");
@@ -135,6 +159,9 @@ function openCommandPalette() {
     { icon: "data", label: "Open Data", key: "3", run: () => switchPillar("data") },
     { icon: "storage", label: "Open Storage", key: "4", run: () => switchPillar("storage") },
   ];
+  if (activeProject()) {
+    items.push({ icon: "prompter", label: "Open Teleprompter", key: "T", run: openTeleprompter });
+  }
   if (storage.vaultEnabled && !storage.vaultLocked) {
     items.push({
       icon: "lock",
@@ -807,6 +834,7 @@ function render() {
     reloadAllAndRender,
     openModal,
     closeModal,
+    openTeleprompter,
     loadThumbUrl,
     revokeThumbUrl,
     clearThumbUrls,
@@ -911,6 +939,11 @@ function setupKeyboardShortcuts() {
       return;
     }
 
+    const overlayOpen = Boolean(
+      document.getElementById("overlay-root")?.classList.contains("active")
+    );
+    if (overlayOpen) return;
+
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       openCommandPalette();
@@ -932,6 +965,9 @@ function setupKeyboardShortcuts() {
     } else if (e.key.toLowerCase() === "n") {
       e.preventDefault();
       createNewProject();
+    } else if (e.key.toLowerCase() === "t") {
+      e.preventDefault();
+      openTeleprompter();
     } else if (e.key.toLowerCase() === "l" && storage.vaultEnabled) {
       storage.lockVault();
       clearThumbUrls();

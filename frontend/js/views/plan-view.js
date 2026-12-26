@@ -161,7 +161,20 @@ export function renderPlanView(container, ctx) {
         createIcon("script", 14),
         el("span", { class: "q-card-title" }, "SCRIPT"),
       ]),
-      scriptBadge,
+      el("div", { class: "q-row-flex w-auto flex-wrap" }, [
+        scriptBadge,
+        el(
+          "button",
+          {
+            type: "button",
+            class: "q-btn primary compact",
+            title: "Open Teleprompter (T)",
+            "aria-label": "Open Teleprompter",
+            onClick: () => ctx.openTeleprompter?.(),
+          },
+          [createIcon("prompter", 13), "PROMPT"]
+        ),
+      ]),
     ]),
     el("div", { class: "q-card-body" }, scriptArea),
   ]);

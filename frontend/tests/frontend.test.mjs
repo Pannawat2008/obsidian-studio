@@ -24,6 +24,14 @@ import {
   reconcilePendingBlobs,
   summarizeMirrorState,
 } from "../js/storage/offline-mirror.js";
+import {
+  clampTeleprompterSpeed,
+  clampTeleprompterSize,
+  buildTeleprompterBlocks,
+  computeScrollProgress,
+  estimateRemainingSeconds,
+  formatPromptClock,
+} from "../js/views/teleprompter.js";
 
 test("validation mirrors YouTube title and tag limits", () => {
   assert.equal(TITLE_MAX_CHARS, 100);
@@ -195,4 +203,50 @@ test("offline mirror outbox deduplicates, reconciles uploaded blobs, and summari
     summarizeMirrorState({ dirty: false, pendingBlobs: [], online: true, connected: true }),
     { badge: "SYNCED", pendingCount: 0, hasQueued: false }
   );
+});
+
+test("teleprompter helpers clamp settings, parse cues, and compute progress/clock", () => {
+  assert.equal(clampTeleprompterSpeed(0), 10);
+  assert.equal(clampTeleprompterSpeed(999), 220);
+  assert.equal(clampTeleprompterSpeed(Number.NaN), 55);
+  assert.equal(clampTeleprompterSize(0), 1);
+  assert.equal(clampTeleprompterSize(9), 5);
+  assert.equal(clampTeleprompterSize(undefined), 3);
+
+  const blocks = buildTeleprompterBlocks({
+    hook: "Stop scrolling.\n\n[B-ROLL] Fast cut",
+    script: "## Beat 1\n[00:00] Intro\nHello builders.",
+    includeHook: true,
+  });
+  assert.deepEqual(blocks, [
+    { kind: "section", text: "HOOK" },
+    { kind: "line", text: "Stop scrolling." },
+    { kind: "cue", text: "[B-ROLL] Fast cut" },
+    { kind: "section", text: "SCRIPT" },
+    { kind: "cue", text: "Beat 1" },
+    { kind: "cue", text: "[00:00] Intro" },
+    { kind: "line", text: "Hello builders." },
+  ]);
+
+  const noHook = buildTeleprompterBlocks({
+    hook: "Skip me",
+    script: "Only script line",
+    includeHook: false,
+  });
+  assert.deepEqual(noHook, [{ kind: "line", text: "Only script line" }]);
+  assert.deepEqual(buildTeleprompterBlocks({ hook: "  ", script: "\n" }), []);
+
+  assert.equal(computeScrollProgress(0, 500, 500), 0);
+  assert.equal(computeScrollProgress(0, 1000, 200), 0);
+  assert.equal(computeScrollProgress(400, 1000, 200), 50);
+  assert.equal(computeScrollProgress(950, 1000, 200), 100);
+
+  assert.equal(estimateRemainingSeconds(0, 500, 500, 55), 0);
+  assert.equal(estimateRemainingSeconds(400, 1000, 200, 50), 8);
+  assert.equal(estimateRemainingSeconds(400, 1000, 200, 0), 0);
+  assert.equal(estimateRemainingSeconds(850, 1000, 200, 50), 0);
+
+  assert.equal(formatPromptClock(0), "0:00");
+  assert.equal(formatPromptClock(65), "1:05");
+  assert.equal(formatPromptClock(-4), "0:00");
 });

@@ -224,6 +224,39 @@ const ICON_SHAPES = {
     ["line", { x1: 8, y1: 20, x2: 8, y2: 17 }],
     ["line", { x1: 16, y1: 20, x2: 16, y2: 17 }],
   ],
+  prompter: [
+    ["rect", { x: 2, y: 4, width: 20, height: 14 }],
+    ["line", { x1: 6, y1: 8, x2: 18, y2: 8 }],
+    ["line", { x1: 6, y1: 12, x2: 15, y2: 12 }],
+    ["line", { x1: 8, y1: 21, x2: 16, y2: 21 }],
+    ["line", { x1: 12, y1: 18, x2: 12, y2: 21 }],
+  ],
+  play: [
+    ["polygon", { points: "6,4 20,12 6,20" }],
+  ],
+  pause: [
+    ["rect", { x: 6, y: 4, width: 4, height: 16, fill: "currentColor", stroke: "none" }],
+    ["rect", { x: 14, y: 4, width: 4, height: 16, fill: "currentColor", stroke: "none" }],
+  ],
+  reset: [
+    ["line", { x1: 4, y1: 5, x2: 20, y2: 5 }],
+    ["line", { x1: 12, y1: 9, x2: 12, y2: 20 }],
+    ["polyline", { points: "7,14 12,9 17,14" }],
+  ],
+  mirror: [
+    ["line", { x1: 12, y1: 3, x2: 12, y2: 21 }],
+    ["polygon", { points: "3,17 9,7 9,17" }],
+    ["polygon", { points: "21,17 15,7 15,17" }],
+  ],
+  fullscreen: [
+    ["polyline", { points: "4,9 4,4 9,4" }],
+    ["polyline", { points: "15,4 20,4 20,9" }],
+    ["polyline", { points: "20,15 20,20 15,20" }],
+    ["polyline", { points: "9,20 4,20 4,15" }],
+  ],
+  minus: [
+    ["line", { x1: 5, y1: 12, x2: 19, y2: 12 }],
+  ],
 };
 
 export function createIcon(name, size = 16) {

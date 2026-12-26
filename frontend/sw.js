@@ -2,7 +2,7 @@
 // Scoped strictly to ./ so it works identically on GitHub Pages (/obsidian-studio/)
 // and self-hosted Rust Axum server (/). Never intercepts /api/ or Google OAuth/Drive calls.
 
-const CACHE_NAME = "obsidian-shell-v2";
+const CACHE_NAME = "obsidian-shell-v3";
 
 const APP_SHELL = [
   "./",
@@ -30,6 +30,7 @@ const APP_SHELL = [
   "./js/views/file-view.js",
   "./js/views/data-view.js",
   "./js/views/storage-view.js",
+  "./js/views/teleprompter.js",
 ];
 
 self.addEventListener("install", (event) => {
